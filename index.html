@@ -1,0 +1,123 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><title>قرية الغروب AR</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#2b1d4e;color:#fff;font:700 15px system-ui;touch-action:none;user-select:none}
+video,canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+#msg{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;padding:10px;text-align:center;text-shadow:0 1px 4px #000}
+#bar{position:fixed;bottom:env(safe-area-inset-bottom,0px);left:0;right:0;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:8px}
+button{background:#2b1d4ecc;color:#fff;border:2px solid #ffb347;border-radius:12px;padding:9px 11px;font:inherit}
+#go{position:fixed;top:45%;left:50%;transform:translate(-50%,-50%);padding:18px 28px;font-size:20px}
+</style></head><body>
+<video id="v" playsinline muted></video><canvas id="c"></canvas><div id="msg">وجّه الكاميرا على البيت</div><div id="bar"></div><button id="go">📷 افتح الكاميرا</button>
+<script>
+const $=i=>document.getElementById(i),v=$('v'),c=$('c'),g=c.getContext('2d'),R=(a,b)=>a+Math.random()*(b-a);
+let W,H,houses=[],path=null,yaw=0,pit=0,hand=null,handT=0,armed=null,last='',n=0,off=0,blocked='',ready={},fx=[],dust=[],shake=0,flash=0,ac;
+function size(){W=c.width=innerWidth;H=c.height=innerHeight}size();onresize=size;
+const say=t=>$('msg').textContent=t;
+function orient(e){if(e.beta==null)return;const d=Math.PI/180,a=e.alpha*d,b=e.beta*d,y=e.gamma*d,
+ x=-(Math.cos(a)*Math.sin(y)+Math.cos(y)*Math.sin(a)*Math.sin(b)),z=-(Math.sin(a)*Math.sin(y)-Math.cos(a)*Math.cos(y)*Math.sin(b));
+ yaw=Math.atan2(x,z);pit=Math.asin(Math.max(-1,Math.min(1,-Math.cos(b)*Math.cos(y))))}
+const offset=h=>[-Math.atan2(Math.sin(yaw-h.yaw),Math.cos(yaw-h.yaw))*H*.87,(pit-h.pit)*H*.87];
+// cover mapping: video -> screen
+function cover(){const vw=v.videoWidth||W,vh=v.videoHeight||H,s=Math.max(W/vw,H/vh);return[(W-vw*s)/2,(H-vh*s)/2,vw*s,vh*s]}
+function trace(x,p){x.beginPath();p.forEach((q,i)=>i?x.lineTo(...q):x.moveTo(...q));x.closePath()}
+const inside=(p,x,y)=>p.reduce((r,a,i)=>{const b=p[(i+1)%p.length];return (a[1]>y)!=(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0]?!r:r},false);
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);path=[[e.clientX,e.clientY]]};
+c.onpointermove=e=>{if(path)path.push([e.clientX,e.clientY])};
+c.onpointerup=()=>{const p=path;path=null;if(!p||p.length<8)return;
+ const xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
+ if(w<50||h<50)return say('ارسم حدود أكبر حوالين البيت');
+ houses.push({p,x,y,w,h,yaw,pit,state:0,t:0});say('البيت متعلّم ✅ اعمل الإيماءة')};
+function shatter(h){
+ const o=offset(h),s=h.snap=document.createElement('canvas');s.width=W;s.height=H;const k=s.getContext('2d');
+ k.translate(-o[0],-o[1]);k.drawImage(v,...cover());
+ // background plate: stretch the strip above the house down over it
+ const b=h.bg=document.createElement('canvas');b.width=W;b.height=H;const q=b.getContext('2d');trace(q,h.p);q.clip();q.filter='blur(3px)';
+ q.drawImage(s,h.x,Math.max(0,h.y-14),h.w,10,h.x-4,h.y-4,h.w+8,h.h+8);
+ const l=q.createLinearGradient(0,h.y+h.h*.6,0,h.y+h.h);l.addColorStop(0,'#0000');l.addColorStop(1,'#4a3d30');q.fillStyle=l;q.fillRect(h.x,h.y,h.w,h.h);
+ const nx=9,ny=10,P=[];for(let j=0;j<=ny;j++)for(let i=0;i<=nx;i++)P.push([h.x+h.w*(i+(i%nx?R(-.35,.35):0))/nx,h.y+h.h*(j+(j%ny?R(-.35,.35):0))/ny]);
+ h.bits=[];for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const a=j*(nx+1)+i,d=a+nx+1;for(const t of [[a,a+1,d],[a+1,d+1,d]]){
+  const T=t.map(m=>P[m]),cx=(T[0][0]+T[1][0]+T[2][0])/3,cy=(T[0][1]+T[1][1]+T[2][1])/3;
+  if(inside(h.p,cx,cy))h.bits.push({cx,cy,T:T.map(([x,y])=>[(x-cx)*1.08,(y-cy)*1.08]),x:cx,y:cy,a:0})}}
+}
+function puff(x,y,num,r,col='150,130,105'){for(let i=0;i<num&&dust.length<220;i++)dust.push({x:x+R(-r,r),y:y+R(-r/3,r/3),vx:R(-50,50),vy:R(-60,10),r:R(8,30),t:0,l:R(1.5,4),col})}
+function boom(f=60,d=1.6){ac=ac||new AudioContext();const b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate),a=b.getChannelData(0);for(let i=0;i<a.length;i++)a[i]=R(-1,1)*(1-i/a.length)**2;
+ const s=ac.createBufferSource(),l=ac.createBiquadFilter();s.buffer=b;l.frequency.value=f*8;s.connect(l).connect(ac.destination);s.start();navigator.vibrate?.(300)}
+const S=[['✊','نيزك','#ff6b2c'],['✋','زلزال','#9dff70'],['✌️','برق','#fff275'],['👍','إعمار','#5ef2ff'],['☝️','ثقب أسود','#b14cff'],['🤟','مطر نيازك','#ff2b4e'],['👎','كرة ظل','#6a00a8'],['👌','قطع','#ffffff'],['🤘','رمح السماء','#3dffc8']];
+function rebuild(){const d=houses.filter(h=>h.state==1);if(!d.length)return;d.forEach(h=>{h.state=2;h.t=0;h.bits.forEach(b=>b.f=[b.x,b.y,b.a])});say('عم يرجع الإعمار ✨')}
+function cast(k){
+ if(k==3)return rebuild();
+ if(Date.now()<ready[k])return;
+ const d=h=>{const o=offset(h);return Math.hypot(h.x+h.w/2+o[0]-W/2,h.y+h.h/2+o[1]-H/2)};
+ const h=houses.filter(h=>!h.state).sort((a,b)=>d(a)-d(b))[0];
+ if(!h)return say('ارسم بإصبعك حدود البيت أولاً');
+ if(v.readyState<2)return;ready[k]=Date.now()+3000;
+ const o=offset(h),x=h.x+h.w/2+o[0],y=h.y+h.h/2+o[1];
+ fx.push({k,x,y,h,t:0,dur:k==4?1.8:k==1?1.2:.7});if(k==1)boom(30,2.5)}
+function hit(e){
+ const h=e.h,k=e.k;if(h.state)return;shatter(h);h.state=1;h.t=0;const mx=h.x+h.w/2,my=h.y+h.h/2;
+ h.bits.forEach(b=>{const dx=(b.cx-mx)/h.w,dy=(b.cy-my)/h.h,up=(b.cy-h.y)/h.h;
+  b.d=R(0,.15);b.vx=R(-40,40);b.vy=R(-60,20);b.va=R(-4,4);b.floor=h.y+h.h-R(0,h.h*.16)*(1-Math.abs(dx));
+  if(k==0||k==5){b.vx=dx*R(300,650);b.vy=dy*400-R(100,350);if(k==5)b.d=R(0,.8)}
+  if(k==1)b.d=(1-up)*1.2+R(0,.2);
+  if(k==2){b.vx=Math.sign(dx)*R(60,260);b.d=up*.3}
+  if(k==4){b.vx=-dx*120;b.vy=-R(100,300)}
+  if(k==6){b.vx=dx*200;b.vy=-R(250,600)*(1.1-Math.abs(dx))}
+  if(k==7){b.d=b.cy<my?0:.9;if(b.cy<my){b.vx=170;b.vy=0;b.va=.6}}
+  if(k==8){b.vx=dx*R(400,900);b.vy=-R(100,600);b.d=Math.abs(dx)*.3}});
+ puff(mx,h.y+h.h,70,h.w/2);flash=k==1||k==7?.3:.9;shake=k==8?30:16;boom(k==8?30:60,k==8?3:1.6);say('👍 لإعادة الإعمار')}
+function drawHouse(h,dt){
+ if(!h.state){const o=offset(h);g.save();g.translate(...o);trace(g,h.p);g.setLineDash([8,6]);g.lineWidth=2;g.strokeStyle='#ffb347';g.stroke();g.restore();return}
+ h.t+=dt;g.save();g.translate(...offset(h));g.drawImage(h.bg,0,0);
+ for(const b of h.bits){
+  if(h.state==2){const q=Math.min(1,h.t/2),e=q*q*(3-2*q);b.x=b.f[0]+(b.cx-b.f[0])*e;b.y=b.f[1]+(b.cy-b.f[1])*e-Math.sin(q*Math.PI)*40;b.a=b.f[2]*(1-e)}
+  else if(h.t>b.d){b.vy+=900*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.a+=b.va*dt;
+   if(b.y>b.floor&&b.vy>0){if(b.vy>250&&Math.random()<.2)puff(b.x,b.y,2,10);b.y=b.floor;b.vy*=-.2;b.vx*=.6;b.va*=.5;if(b.vy>-30){b.vy=0;b.vx=b.va=0}}}
+  g.save();g.translate(b.x,b.y);g.rotate(b.a);trace(g,b.T);g.clip();g.drawImage(h.snap,b.cx-60,b.cy-60,120,120,-60,-60,120,120);
+  if(h.state==1&&h.t>b.d){g.fillStyle='#2a1c1055';g.fill()}g.restore()}
+ g.restore();if(h.state==2&&h.t>2){h.state=0;say('رجع البيت ✅')}}
+function orbDraw(x,y,r,col){const l=g.createRadialGradient(x,y,0,x,y,r);l.addColorStop(0,'#fff');l.addColorStop(.3,col);l.addColorStop(1,col+'00');g.fillStyle=l;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
+function line(a,b,w,col){g.lineCap='round';g.lineWidth=w;g.strokeStyle=col;g.beginPath();g.moveTo(...a);g.lineTo(...b);g.stroke()}
+function drawFx(e,dt){e.t+=dt;const q=Math.min(1,e.t/e.dur),{k,x,y}=e,col=S[k][2],from=[W/2,H*.85];
+ if(k==0)orbDraw(x+(1-q)*200,y-(1-q)*H,40+q*40,col);
+ if(k==5)for(let i=0;i<7;i++){const p=(q*1.6+i*.13)%1;orbDraw(x+(i-3)*40+(1-p)*120,y-(1-p)*H,28,col)}
+ if(k==6)orbDraw(from[0]+(x-from[0])*q,from[1]+(y-from[1])*q-Math.sin(q*3.14)*180,30+q*50,col);
+ if(k==4){orbDraw(x,y,60+q*90,col);g.fillStyle='#000';g.beginPath();g.arc(x,y,15+q*35,0,7);g.fill()}
+ if(k==2){let p=[x+R(-60,60),0];for(let i=1;i<=9;i++){const n=[x+(i<9?R(-35,35):0),y*i/9];line(p,n,14,col+'66');line(p,n,4,'#fff');p=n}}
+ if(k==7){line([x-W*q,y],[x+W*q,y],16,'#ff2b4e99');line([x-W*q,y],[x+W*q,y],4,'#fff')}
+ if(k==8){g.fillStyle='#5a0c2e55';g.fillRect(0,0,W,H);const t=y*q*q;line([x,t-H],[x,t],50,col+'88');line([x,t-H],[x,t],14,'#fff')}
+ if(k==1){shake=10;if(Math.random()<.5)puff(x,e.h.y+e.h.h+offset(e.h)[1],3,e.h.w/2)}
+ if(q>=1){const o=offset(e.h);hit(e);fx.splice(fx.indexOf(e),1)}}
+const links=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+function drawHand(){if(!hand||performance.now()-handT>600)return;const[x,y,w,h]=cover(),p=hand.map(q=>[x+q.x*w,y+q.y*h]),s=Math.hypot(p[9][0]-p[0][0],p[9][1]-p[0][1]);
+ line(p[0],[p[0][0]*1.3-p[9][0]*.3,H+60],s*.7,'#17181d');
+ for(const[col,m]of[['#1a1020',.36],['#e3b592',.28]]){links.forEach(([a,b])=>line(p[a],p[b],s*m,col));g.fillStyle=col;trace(g,[0,5,9,13,17].map(i=>p[i]));g.fill()}
+ if(armed!=null)orbDraw(p[9][0],p[9][1],s*(1+Math.sin(performance.now()/80)*.15),S[armed][2])}
+const names={Closed_Fist:0,Open_Palm:1,Victory:2,Thumb_Up:3,Pointing_Up:4,ILoveYou:5,Thumb_Down:6,OK:7,Horns:8};
+function onHand({h,g:gs}){
+ if(!h){armed=null;last=blocked='';n=off=0;return}hand=h;handT=performance.now();
+ const d=(i,j)=>Math.hypot(h[i].x-h[j].x,h[i].y-h[j].y),sz=d(0,9),ext=i=>d(0,i)>d(0,i-2)*1.15;
+ let m=gs&&gs.score>.5&&gs.categoryName in names?gs.categoryName:'';
+ if(d(4,8)<sz*.35&&[12,16,20].every(ext))m='OK';
+ if(ext(8)&&ext(20)&&!ext(12)&&!ext(16)&&d(4,9)<sz*.65)m='Horns';
+ if(armed!=null){off=names[m]===armed?0:off+1;if(off>=3){const k=armed;armed=null;blocked=m;n=off=0;last='';cast(k)}return}
+ if(m!==blocked)blocked='';n=m===last?n+1:1;last=m;
+ if(m&&m!==blocked&&n>=2){if(m==='Thumb_Up'){rebuild();blocked=m}else{armed=names[m];say(S[armed][0]+' جاهز.. افلت للهجوم')}}}
+function gestures(){const w=new Worker('worker.js');
+ const send=async()=>{try{const f=await createImageBitmap(v);w.postMessage({frame:f},[f])}catch(e){setTimeout(send,500)}};
+ w.onmessage=({data})=>{if(data.error){say('الإيماءات ما اشتغلت، استعمل الأزرار');return}if(data.ready){say('ارسم بإصبعك حدود البيت');send();return}onHand(data);setTimeout(send,120)};
+ w.postMessage({base:'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'})}
+$('go').onclick=async()=>{try{
+ ac=new AudioContext();const D=window.DeviceOrientationEvent;if(D?.requestPermission)await D.requestPermission().catch(()=>{});addEventListener('deviceorientation',orient);
+ v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}}});await v.play();
+ $('go').remove();say('يحمّل الإيماءات...');gestures()}catch(e){say('ما قدرت أفتح الكاميرا: '+e.message)}};
+S.forEach(([i,t],k)=>{const b=document.createElement('button');b.textContent=i+' '+t;b.onclick=()=>cast(k);$('bar').append(b)});
+const clr=document.createElement('button');clr.textContent='🗑️ مسح';clr.onclick=()=>{houses=[];fx=[];dust=[]};$('bar').append(clr);
+let T=performance.now();
+(function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,Math.max(0,(now-T)/1000||0));T=now||T;
+ g.clearRect(0,0,W,H);g.save();if(shake>.5){g.translate(R(-shake,shake),R(-shake,shake));shake*=.93}
+ houses.forEach(h=>drawHouse(h,dt));[...fx].forEach(e=>drawFx(e,dt));
+ dust=dust.filter(d=>(d.t+=dt)<d.l);dust.forEach(d=>{d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy*=.98;d.r+=25*dt;g.fillStyle=`rgba(${d.col},${.4*(1-d.t/d.l)})`;g.beginPath();g.arc(d.x,d.y,d.r,0,7);g.fill()});
+ if(path){trace(g,path);g.lineWidth=3;g.strokeStyle='#5ef2ff';g.stroke()}
+ g.restore();drawHand();if(flash>0){g.fillStyle=`rgba(255,255,255,${flash})`;g.fillRect(0,0,W,H);flash-=dt*3}})();
+</script></body></html>
